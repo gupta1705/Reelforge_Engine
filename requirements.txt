@@ -1,0 +1,71 @@
+# ══════════════════════════════════════════════════════════════════════════
+# Reelforge Engine — Python Dependencies
+# Language: Hindi (hi) | Stages: 1 (Pre-Processing) + 2 (Saliency Scoring)
+# ══════════════════════════════════════════════════════════════════════════
+#
+# INSTALLATION:
+#   pip install -r requirements.txt
+#
+# NOTES:
+#   - PyTorch must be installed FIRST with the appropriate CUDA version.
+#     Visit https://pytorch.org/get-started/locally/ for the right command.
+#     Example (CUDA 12.1):
+#       pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+#
+#   - whisperx requires torch to already be installed.
+#
+#   - pyannote.audio requires:
+#       1. torch (already installed)
+#       2. Accepting the model licence on HuggingFace:
+#          https://huggingface.co/pyannote/speaker-diarization-3.1
+#       3. Setting the HF_TOKEN environment variable.
+#
+#   - FFmpeg must be installed separately (not a Python package):
+#       Windows : winget install ffmpeg  OR  https://ffmpeg.org/download.html
+#       Linux   : sudo apt install ffmpeg
+#       macOS   : brew install ffmpeg
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── Core numerical / scientific ───────────────────────────────────────────
+numpy>=1.24.0
+scipy>=1.11.0
+
+# ── Audio analysis ────────────────────────────────────────────────────────
+librosa>=0.10.0          # Acoustic profiling (RMS, pitch, silence)
+soundfile>=0.12.1        # Audio I/O backend for librosa
+
+# ── ASR: WhisperX (preferred) + faster-whisper (fallback) ────────────────
+# Install torch FIRST (see note above), then:
+whisperx>=3.1.1          # WhisperX: Whisper + forced alignment
+faster-whisper>=1.0.0    # Faster-whisper: CTranslate2 backend (fallback)
+
+# ── Speaker diarization ───────────────────────────────────────────────────
+pyannote.audio>=3.1.0    # Pyannote speaker diarization pipeline
+
+# ── Computer vision ───────────────────────────────────────────────────────
+opencv-python>=4.8.0     # Scene detection (HSV histograms, luma analysis)
+
+# ── Deep learning backend (must be installed manually with correct CUDA) ──
+# torch>=2.0.0           # Already required by whisperx & pyannote
+# torchaudio>=2.0.0      # Audio ops for pyannote
+
+# ── Utilities ─────────────────────────────────────────────────────────────
+ffmpeg-python>=0.2.0     # Optional: Python bindings for FFmpeg (subprocess wrapper)
+huggingface-hub>=0.23.0  # HuggingFace model download utilities
+tqdm>=4.66.0             # Progress bars
+
+# ══════════════════════════════════════════════════════
+# Stage 2 — Saliency Scoring and Heuristic Filtering
+# ══════════════════════════════════════════════════════
+#
+# Stage 2 uses pure Python + numpy (already installed for Stage 1).
+# No additional packages required.
+#
+# The Synchronizer (2.1) reads JSON files and builds a per-second metadata vector.
+# The PreFilter (2.2) applies heuristic rules and weighted engagement scoring.
+# Both are dependency-free beyond the stdlib + numpy.
+#
+# Optional: install scikit-learn or xgboost for a future ML upgrade to
+# the engagement scorer (currently uses a deterministic weighted formula).
+# scikit-learn>=1.4.0
+# xgboost>=2.0.0

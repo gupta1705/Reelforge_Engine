@@ -1,0 +1,58 @@
+# Application Description: Reelforge
+
+**Reelforge** is an advanced, multimodal video intelligence engine designed to automatically ingest long-form content (such as podcasts, interviews, and streams) and extract highly engaging, viral-ready short-form clips. Unlike traditional systems that rely solely on text transcripts, Reelforge utilizes a "multimodal" approach—fusing auditory cues (volume spikes, pacing), visual scene analysis, and deep semantic evaluation. By predicting human engagement based on narrative structure and emotional arousal, the application isolates the most captivating moments, dynamically crops them into a vertical (9:16) format, and burns animated captions onto the screen, readying them for platforms like TikTok, YouTube Shorts, and Instagram Reels.
+
+---
+
+## Multimodal Implementation Plan
+
+The architecture operates as an asynchronous, multi-stage processing pipeline. This distributed approach utilizes discrete, specialized models chained together to simulate high-level cognitive understanding without creating computational bottlenecks.
+
+### Stage 1: Pre-Processing and Modality Extraction
+In this initial layer, the raw video file is fractured into its constituent data streams—audio, text, and visual markers—allowing independent systems to analyze different aspects of the media.
+
+* **Sublayer 1.1: Audio Extraction & Diarization**
+    * Strip the audio track from the video container using FFmpeg.
+    * Process the raw audio through an Automatic Speech Recognition (ASR) model (e.g., WhisperX or Paraformer-Large) to generate accurate, timestamped text transcripts.
+    * Apply speaker diarization to label exactly who is speaking at any given millisecond.
+* **Sublayer 1.2: Acoustic Profiling**
+    * Analyze the raw audio track using feature extraction libraries (e.g., Librosa).
+    * Map time-series arrays of decibel peaks, pitch shifts, and silence intervals to create an emotional arousal timeline independent of the spoken words.
+* **Sublayer 1.3: Visual Scene Segmentation**
+    * Deploy computer vision algorithms (e.g., OpenCV) to parse the visual track.
+    * Divide the video into logical structural scenes based on hard camera cuts, crossfades, or significant pixel variations to ensure extracted clips do not contain jarring visual jumps.
+
+### Stage 2: Saliency Scoring and Heuristic Filtering
+This layer introduces deterministic mathematical filtering to eliminate unengaging content, drastically narrowing down the dataset before it reaches heavy AI evaluation.
+
+* **Sublayer 2.1: Multimodal Synchronization**
+    * Align the timestamped transcript from Sublayer 1.1 with the acoustic arousal map from Sublayer 1.2 and the visual scene markers from Sublayer 1.3 into a unified metadata vector.
+* **Sublayer 2.2: Algorithmic Pre-Filtering**
+    * Deploy a lightweight machine learning classifier (such as Gradient Boosted Decision Trees or XGBoost).
+    * Evaluate the synchronized metadata to flag high-probability candidate moments (e.g., segments where a high-volume acoustic peak aligns with rapid dialogue and a visual scene change).
+    * Discard segments containing dead air, long pauses, or flat transitions.
+
+### Stage 3: Semantic Evaluation (The Custom AI Layer)
+The isolated candidate clips are passed to a fine-tuned Large Language Model (LLM) or Large Vision-Language Model (LVLM) to evaluate the narrative quality and context of the spoken words.
+
+* **Sublayer 3.1: Data Engineering & Dataset Curation**
+    * Curate a high-quality instructional dataset mapping raw transcript segments to exact highlight timestamps and narrative reasoning.
+    * Integrate open-source pre-training datasets (e.g., QVHighlights or TVSum) to teach the model foundational concepts of temporal localization and visual saliency.
+* **Sublayer 3.2: Parameter-Efficient Fine-Tuning (PEFT)**
+    * Apply Quantized Low-Rank Adaptation (QLoRA) to fine-tune an open-weight foundation model to the application's specific editorial style.
+    * Configure hyperparameters (e.g., setting Rank `lora_r` and Alpha `lora_alpha` strategically) to capture subtle nuances in conversational data.
+* **Sublayer 3.3: Narrative Validation and Timestamp Generation**
+    * Process the filtered candidate chunks through the fine-tuned model to assess the semantic arc.
+    * Validate that the segment possesses a strong conversational "hook," an engaging body, and a conclusive punchline.
+    * Output the final, highly optimized start and end timestamps for the approved viral clip.
+
+### Stage 4: Reframing, Rendering, and Output
+The final layer extracts the approved segment and applies spatial adjustments to optimize the media for short-form, mobile-first viewing.
+
+* **Sublayer 4.1: Subject Tracking and Spatial Mapping**
+    * Extract the visual data corresponding to the finalized timestamps.
+    * Utilize an object detection and facial tracking model (such as YOLO or Google MediaPipe) to track the active speaker’s facial landmarks frame-by-frame.
+* **Sublayer 4.2: Dynamic Cropping and Final Render**
+    * Translate the facial tracking data into dynamic crop coordinates.
+    * Execute an automated FFmpeg pipeline to reframe the horizontal (16:9) footage into a perfectly centered vertical (9:16) format.
+    * Burn the timestamped transcription onto the video as animated captions and render the final viral asset.
