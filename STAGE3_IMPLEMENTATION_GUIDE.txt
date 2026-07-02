@@ -1,0 +1,567 @@
+================================================================================
+  STAGE 3 — SEMANTIC LLM EVALUATION
+  Step-by-Step Implementation Guide
+  Reelforge Engine
+================================================================================
+
+GOAL:
+  Take the 10 candidate clips from Stage 2 (candidate_clips.json) and use an
+  LLM to evaluate each clip's viral potential based on its Hindi transcript
+  and acoustic metadata. Output a ranked, scored, and annotated list of the
+  best clips for final rendering in Stage 4.
+
+
+================================================================================
+  OVERVIEW OF WHAT YOU'LL BUILD
+================================================================================
+
+  Files to CREATE:
+    1. stage3/__init__.py          — package init, exports the evaluator class
+    2. stage3/semantic_evaluator.py — the main LLM evaluator class
+
+  Files to MODIFY:
+    3. config.py                   — add Stage 3 constants
+    4. main.py                     — add run_stage3() and wire it into CLI
+    5. requirements.txt            — add openai (or google-generativeai)
+
+  Output file produced:
+    outputs/stage3/evaluated_clips.json
+
+
+================================================================================
+  STEP 1 — CHOOSE YOUR LLM PROVIDER
+================================================================================
+
+  You have two main options:
+
+  OPTION A: Google Gemini (recommended — free tier available)
+    - pip install google-generativeai
+    - Get API key from https://aistudio.google.com/apikey
+    - Set env var: set GEMINI_API_KEY=your_key_here
+    - Model: "gemini-2.0-flash" (fast, cheap, good Hindi support)
+
+  OPTION B: OpenAI GPT
+    - pip install openai
+    - Get API key from https://platform.openai.com/api-keys
+    - Set env var: set OPENAI_API_KEY=your_key_here
+    - Model: "gpt-4o-mini" (cheapest with good Hindi support)
+
+  Pick ONE and install the package. The guide below uses Gemini as the
+  example, but the logic is identical for OpenAI — only the API call differs.
+
+
+================================================================================
+  STEP 2 — ADD STAGE 3 CONSTANTS TO config.py
+================================================================================
+
+  Open config.py and add this section after the Stage 2 block (after line ~170):
+
+  ---- ADD THIS ----
+
+  # ──────────────────────────────────────────────
+  # Stage 3 — Semantic LLM Evaluation
+  # ──────────────────────────────────────────────
+  STAGE3_OUTPUT_DIR = OUTPUTS_DIR / "stage3"
+  STAGE3_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+  EVALUATED_CLIPS_FILENAME = "evaluated_clips.json"
+  STAGE3_LOG_FILE = LOGS_DIR / "stage3.log"
+
+  # LLM provider: "gemini" or "openai"
+  LLM_PROVIDER = "gemini"
+
+  # Model identifiers
+  GEMINI_MODEL = "gemini-2.0-flash"
+  OPENAI_MODEL = "gpt-4o-mini"
+
+  # API key env var names
+  GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
+  OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
+
+  # Max tokens for the LLM response
+  LLM_MAX_OUTPUT_TOKENS = 1024
+
+  # Temperature (lower = more consistent scoring)
+  LLM_TEMPERATURE = 0.3
+
+  # How many top clips to send to the LLM (saves tokens by not evaluating
+  # low-ranked candidates). Set to None to evaluate all.
+  LLM_EVAL_TOP_N = 10
+
+  ---- END ----
+
+  Also add STAGE3_LOG_FILE to the logging setup list if you want a separate
+  log file for Stage 3.
+
+
+================================================================================
+  STEP 3 — CREATE stage3/__init__.py
+================================================================================
+
+  Create the directory: stage3/
+  Create file: stage3/__init__.py
+
+  Contents:
+
+  ---- FILE START ----
+  """Stage 3 — Semantic LLM Evaluation."""
+
+  from .semantic_evaluator import SemanticEvaluator
+
+  __all__ = ["SemanticEvaluator"]
+  ---- FILE END ----
+
+
+================================================================================
+  STEP 4 — CREATE stage3/semantic_evaluator.py
+================================================================================
+
+  This is the main file. Here's what it needs to do, step by step:
+
+
+  4A. CLASS STRUCTURE
+  -------------------
+
+  class SemanticEvaluator:
+
+      def __init__(self,
+                   candidate_clips_path,   # outputs/stage2/candidate_clips.json
+                   transcript_chunks_path,  # outputs/stage1/transcript_chunks.json
+                   output_dir=config.STAGE3_OUTPUT_DIR):
+
+          - Load candidate_clips.json into self.clips_data
+          - Load transcript_chunks.json into self.chunks_data
+          - Store output_dir
+          - Initialise the LLM client (see step 4B)
+
+
+  4B. LLM CLIENT INITIALISATION
+  -----------------------------
+
+  Write a method: _init_llm_client(self)
+
+  If using Gemini:
+      import google.generativeai as genai
+      api_key = os.environ.get(config.GEMINI_API_KEY_ENV)
+      if not api_key:
+          raise EnvironmentError("Set GEMINI_API_KEY env variable")
+      genai.configure(api_key=api_key)
+      self.model = genai.GenerativeModel(config.GEMINI_MODEL)
+
+  If using OpenAI:
+      from openai import OpenAI
+      api_key = os.environ.get(config.OPENAI_API_KEY_ENV)
+      self.client = OpenAI(api_key=api_key)
+
+
+  4C. FIND RELEVANT TRANSCRIPT CHUNKS FOR A CLIP
+  -----------------------------------------------
+
+  Write a method: _get_chunks_for_clip(self, clip) -> list[dict]
+
+  Given a clip dict with "start_s" and "end_s", find all transcript chunks
+  whose time range overlaps with the clip's time range.
+
+  Logic:
+      relevant = []
+      for chunk in self.chunks_data["chunks"]:
+          chunk_start = chunk["start_s"]
+          chunk_end   = chunk["end_s"]
+          # Check overlap: chunk overlaps clip if chunk starts before clip
+          # ends AND chunk ends after clip starts
+          if chunk_start < clip["end_s"] and chunk_end > clip["start_s"]:
+              relevant.append(chunk)
+      return relevant
+
+  This gives you only the Devanagari text that falls within that clip's
+  time window. Typically 1-3 chunks per 60-90s clip.
+
+
+  4D. BUILD THE LLM PROMPT
+  -------------------------
+
+  Write a method: _build_prompt(self, clip, chunks) -> str
+
+  This is the most important part. The prompt must:
+    1. Tell the LLM it's evaluating a Hindi video clip for viral potential
+    2. Provide the clip's acoustic metadata (from candidate_clips.json)
+    3. Provide the Hindi transcript text (from the matching chunks)
+    4. Ask for structured JSON output with specific scores
+
+  HERE IS THE EXACT PROMPT TEMPLATE TO USE:
+
+  ---- PROMPT START ----
+
+  You are a viral content strategist specialising in Hindi short-form video
+  (Instagram Reels, YouTube Shorts). You will be given a candidate clip's
+  metadata and its Hindi transcript. Evaluate its viral potential.
+
+  === CLIP METADATA ===
+  Time Range    : {clip["start_s"]:.0f}s – {clip["end_s"]:.0f}s ({clip["duration_s"]:.0f}s)
+  Engagement    : mean={clip["mean_score"]}, peak={clip["peak_score"]}
+  Speech Density: {clip.get("speech_density", 0):.0%}
+  Scene Changes : {clip["n_scene_changes"]}
+  Words/sec     : {clip["mean_words_per_s"]}
+  Silence Ratio : {clip["mean_silence_ratio"]}
+
+  === HINDI TRANSCRIPT ===
+  {combined_transcript_text}
+
+  === YOUR TASK ===
+  Evaluate this clip on 5 dimensions. Score each 0-100:
+
+  1. HOOK_STRENGTH: Does the first 5-10 seconds grab attention? Is there
+     a strong opening line, question, or surprising statement?
+
+  2. EMOTIONAL_PEAK: Is there a moment of high emotion — excitement,
+     shock, humour, inspiration, anger, sadness?
+
+  3. NARRATIVE_ARC: Does the clip tell a mini-story? Setup → conflict →
+     resolution? Or is it just a flat monologue?
+
+  4. SHAREABILITY: Would a Hindi-speaking viewer share this with friends?
+     Does it contain a relatable opinion, quotable line, or hot take?
+
+  5. REWATCH_VALUE: Would someone watch this clip more than once?
+     Surprising twist, witty dialogue, or a "did they really say that"
+     moment?
+
+  Also provide:
+  - SUGGESTED_TITLE: A catchy Hindi title for this clip (max 60 chars)
+  - SUGGESTED_HOOK: The best opening line to use (verbatim from transcript)
+  - BEST_MOMENT: Timestamp of the single most engaging second (as float)
+  - OVERALL_VIRAL_SCORE: Weighted average (hook=25%, emotion=25%,
+    narrative=20%, shareability=20%, rewatch=10%)
+
+  Respond ONLY with valid JSON, no markdown, no explanation:
+  {
+    "hook_strength": <int>,
+    "emotional_peak": <int>,
+    "narrative_arc": <int>,
+    "shareability": <int>,
+    "rewatch_value": <int>,
+    "overall_viral_score": <float>,
+    "suggested_title": "<string>",
+    "suggested_hook": "<string>",
+    "best_moment_s": <float>,
+    "reasoning": "<1-2 sentence explanation in English>"
+  }
+
+  ---- PROMPT END ----
+
+  To build `combined_transcript_text`, join the "text" fields of all
+  matching chunks with a newline:
+
+      combined = "\n".join(chunk["text"] for chunk in chunks)
+
+  If combined is too long (say > 3000 chars), truncate it to keep token
+  costs manageable. Add "... [truncated]" at the end.
+
+
+  4E. CALL THE LLM
+  -----------------
+
+  Write a method: _call_llm(self, prompt) -> dict
+
+  If using Gemini:
+      response = self.model.generate_content(
+          prompt,
+          generation_config=genai.types.GenerationConfig(
+              temperature=config.LLM_TEMPERATURE,
+              max_output_tokens=config.LLM_MAX_OUTPUT_TOKENS,
+              response_mime_type="application/json",
+          ),
+      )
+      return json.loads(response.text)
+
+  If using OpenAI:
+      response = self.client.chat.completions.create(
+          model=config.OPENAI_MODEL,
+          messages=[{"role": "user", "content": prompt}],
+          temperature=config.LLM_TEMPERATURE,
+          max_tokens=config.LLM_MAX_OUTPUT_TOKENS,
+          response_format={"type": "json_object"},
+      )
+      return json.loads(response.choices[0].message.content)
+
+  IMPORTANT: Wrap this in a try/except. If the LLM returns invalid JSON,
+  log the raw response and return a fallback dict with all scores = 0.
+
+  Add a small delay between calls (time.sleep(1)) to avoid rate limits.
+
+
+  4F. THE MAIN run() METHOD
+  --------------------------
+
+  def run(self) -> dict:
+      clips = self.clips_data["clips"]
+
+      # Optionally limit to top N
+      if config.LLM_EVAL_TOP_N:
+          clips = clips[:config.LLM_EVAL_TOP_N]
+
+      evaluated = []
+      for i, clip in enumerate(clips):
+          logger.info("Evaluating clip %d/%d (%.0fs – %.0fs) …",
+                      i+1, len(clips), clip["start_s"], clip["end_s"])
+
+          # Find matching transcript chunks
+          chunks = self._get_chunks_for_clip(clip)
+          if not chunks:
+              logger.warning("No transcript chunks for clip %d, skipping.", i+1)
+              continue
+
+          # Build prompt and call LLM
+          prompt = self._build_prompt(clip, chunks)
+          llm_result = self._call_llm(prompt)
+
+          # Merge clip metadata with LLM evaluation
+          evaluated_clip = {
+              **clip,                          # all Stage 2 metadata
+              "llm_evaluation": llm_result,    # LLM scores
+          }
+          evaluated.append(evaluated_clip)
+          logger.info("  → viral_score=%.1f, title=%s",
+                      llm_result.get("overall_viral_score", 0),
+                      llm_result.get("suggested_title", ""))
+
+      # Sort by LLM viral score (descending)
+      evaluated.sort(
+          key=lambda c: c["llm_evaluation"].get("overall_viral_score", 0),
+          reverse=True,
+      )
+
+      # Re-assign ranks based on LLM score
+      for rank, clip in enumerate(evaluated, start=1):
+          clip["final_rank"] = rank
+
+      result = {
+          "total_evaluated": len(evaluated),
+          "llm_provider": config.LLM_PROVIDER,
+          "llm_model": config.GEMINI_MODEL if config.LLM_PROVIDER == "gemini"
+                       else config.OPENAI_MODEL,
+          "clips": evaluated,
+      }
+
+      # Save to disk
+      out_path = self.output_dir / config.EVALUATED_CLIPS_FILENAME
+      with open(out_path, "w", encoding="utf-8") as f:
+          json.dump(result, f, indent=2, ensure_ascii=False)
+      logger.info("Evaluated clips saved → %s (%d clips)", out_path, len(evaluated))
+
+      return result
+
+
+================================================================================
+  STEP 5 — WIRE STAGE 3 INTO main.py
+================================================================================
+
+  5A. ADD IMPORT
+  At the top of main.py, after the stage2 import (line 47), add:
+
+      from stage3 import SemanticEvaluator
+
+
+  5B. ADD run_stage3() FUNCTION
+  After the run_stage2() function (after line ~326), add:
+
+  ---- CODE START ----
+  def run_stage3(video_path: Path) -> dict:
+      """
+      Execute Stage 3: Semantic LLM Evaluation.
+      Reads Stage 2 candidate clips and Stage 1 transcript chunks.
+      """
+      t0_stage = time.perf_counter()
+      outputs = {}
+
+      candidate_path = config.STAGE2_OUTPUT_DIR / config.CANDIDATE_CLIPS_FILENAME
+      chunks_path = config.STAGE1_OUTPUT_DIR / config.TRANSCRIPT_CHUNKS_FILENAME
+
+      for p in [candidate_path, chunks_path]:
+          if not p.exists():
+              raise FileNotFoundError(
+                  f"Required file missing: {p}\n"
+                  "Run Stages 1 and 2 first."
+              )
+
+      logger.info("═══ Stage 3: Semantic LLM Evaluation ═══")
+      evaluator = SemanticEvaluator(
+          candidate_clips_path=candidate_path,
+          transcript_chunks_path=chunks_path,
+      )
+      eval_data = evaluator.run()
+      outputs["evaluated_clips"] = str(
+          config.STAGE3_OUTPUT_DIR / config.EVALUATED_CLIPS_FILENAME
+      )
+
+      logger.info(
+          "═══ Stage 3 complete in %.2f s — %d clips evaluated ═══",
+          time.perf_counter() - t0_stage,
+          eval_data.get("total_evaluated", 0),
+      )
+      return outputs
+  ---- CODE END ----
+
+
+  5C. UPDATE CLI CHOICES
+  In build_parser() (around line 108), change the --stage choices:
+
+      choices=["1", "2", "3", "all"],
+
+  Also update the help text.
+
+
+  5D. ADD STAGE 3 TO THE MAIN EXECUTION BLOCK
+  In the main() function, after the Stage 2 block (around line 441), add:
+
+      if args.stage in ("3", "all"):
+          try:
+              stage3_results = run_stage3(video_path=video_path)
+              stage_outputs["stage3"] = stage3_results
+          except FileNotFoundError as exc:
+              logger.error("Stage 3 aborted: %s", exc)
+              sys.exit(1)
+
+
+  5E. UPDATE _print_summary()
+  Add Stage 3 output dir to the summary printer (around line 349):
+
+      print(f"  Stage 3 outputs -> {config.STAGE3_OUTPUT_DIR}")
+
+
+================================================================================
+  STEP 6 — UPDATE requirements.txt
+================================================================================
+
+  Add ONE of these lines to requirements.txt:
+
+  For Gemini:    google-generativeai>=0.8.0
+  For OpenAI:    openai>=1.30.0
+
+
+================================================================================
+  STEP 7 — TEST IT
+================================================================================
+
+  7A. SET YOUR API KEY:
+      set GEMINI_API_KEY=your_key_here
+
+  7B. RUN STAGE 3 ONLY (uses existing Stage 1+2 outputs):
+      python main.py --video sample2.mp4 --stage 3
+
+  7C. CHECK THE OUTPUT:
+      Open outputs/stage3/evaluated_clips.json
+      Each clip should now have an "llm_evaluation" block with:
+        - hook_strength, emotional_peak, narrative_arc, shareability, rewatch_value
+        - overall_viral_score (0-100)
+        - suggested_title (in Hindi)
+        - suggested_hook (a quote from the transcript)
+        - reasoning (English explanation)
+
+  7D. EXPECTED OUTPUT STRUCTURE:
+      {
+        "total_evaluated": 10,
+        "llm_provider": "gemini",
+        "llm_model": "gemini-2.0-flash",
+        "clips": [
+          {
+            "start_s": 366.0,
+            "end_s": 456.0,
+            "duration_s": 90.0,
+            "mean_score": 35.48,      <-- Stage 2 score
+            "peak_score": 50.7,
+            ...
+            "final_rank": 1,          <-- NEW: re-ranked by LLM
+            "llm_evaluation": {       <-- NEW: entire block
+              "hook_strength": 72,
+              "emotional_peak": 65,
+              "narrative_arc": 58,
+              "shareability": 80,
+              "rewatch_value": 45,
+              "overall_viral_score": 67.5,
+              "suggested_title": "ये सुनकर होश उड़ जाएंगे! 🤯",
+              "suggested_hook": "आप ये बात सुनिए...",
+              "best_moment_s": 392.0,
+              "reasoning": "Strong opening question creates curiosity. The speaker's emotional delivery peaks around 392s with a surprising revelation."
+            }
+          },
+          ...
+        ]
+      }
+
+  7E. RUN FULL PIPELINE:
+      python main.py --video sample2.mp4 --stage all --skip-diarize --workers 3
+
+
+================================================================================
+  COMMON PITFALLS TO AVOID
+================================================================================
+
+  1. JSON PARSING ERRORS FROM LLM:
+     Sometimes the LLM wraps its response in ```json ... ```. Strip that:
+       text = response_text.strip()
+       if text.startswith("```"):
+           text = text.split("\n", 1)[1]  # remove first line
+           text = text.rsplit("```", 1)[0]  # remove last ```
+       return json.loads(text)
+
+  2. RATE LIMITING:
+     Add time.sleep(1.5) between LLM calls. Gemini free tier allows
+     15 requests/minute. If you hit rate limits, catch the exception,
+     wait 60s, and retry.
+
+  3. EMPTY TRANSCRIPT CHUNKS:
+     Some clips (especially the last one) might not have matching transcript
+     chunks. Skip those clips or give them a default low score.
+
+  4. TOKEN BUDGET:
+     Each prompt is roughly 500-800 tokens of transcript + 200 tokens
+     of instructions. Response is ~300 tokens. Total ~1100 tokens/clip.
+     For 10 clips: ~11,000 tokens total. Very cheap.
+
+  5. ENCODING ON WINDOWS:
+     When saving JSON with ensure_ascii=False (which you need for Hindi),
+     always open files with encoding="utf-8".
+
+  6. FALLBACK DICT:
+     If the LLM call fails entirely, use this fallback:
+       {
+         "hook_strength": 0,
+         "emotional_peak": 0,
+         "narrative_arc": 0,
+         "shareability": 0,
+         "rewatch_value": 0,
+         "overall_viral_score": 0.0,
+         "suggested_title": "",
+         "suggested_hook": "",
+         "best_moment_s": clip["start_s"],
+         "reasoning": "LLM evaluation failed"
+       }
+
+
+================================================================================
+  SUMMARY CHECKLIST
+================================================================================
+
+  [ ] Step 1: Install google-generativeai (or openai)
+  [ ] Step 2: Add Stage 3 constants to config.py
+  [ ] Step 3: Create stage3/__init__.py
+  [ ] Step 4: Create stage3/semantic_evaluator.py with:
+      [ ] __init__()         — load clips + chunks + init LLM client
+      [ ] _init_llm_client() — configure Gemini/OpenAI
+      [ ] _get_chunks_for_clip() — find overlapping transcript chunks
+      [ ] _build_prompt()    — construct the Hindi evaluation prompt
+      [ ] _call_llm()        — send prompt, parse JSON response
+      [ ] run()              — loop over clips, evaluate, sort, save
+  [ ] Step 5: Wire into main.py:
+      [ ] Add import
+      [ ] Add run_stage3()
+      [ ] Update --stage choices to include "3"
+      [ ] Add stage 3 block to main()
+      [ ] Update _print_summary()
+  [ ] Step 6: Update requirements.txt
+  [ ] Step 7: Test with: python main.py --video sample2.mp4 --stage 3
+
+================================================================================
+  END OF GUIDE
+================================================================================
