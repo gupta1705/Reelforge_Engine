@@ -1,5 +1,11 @@
 # Reelforge Engine 🎬🚀
 
+<!-- header:recruiter -->
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![WhisperX](https://img.shields.io/badge/ASR-WhisperX-412991)
+![pyannote](https://img.shields.io/badge/diarization-pyannote-2563EB)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&logoColor=white)
+
 Reelforge Engine is an autonomous, multimodal video intelligence pipeline designed to extract viral short-form clips (Reels/Shorts) from long-form Hindi video content. 
 
 It analyzes audio, visual, and semantic signals to identify the most engaging moments in a video, handling the entire process from raw MP4 to fully reframed, subtitled 9:16 clips.
@@ -147,3 +153,7 @@ Reelforge Engine is specifically tuned for Hindi content:
 ## 📝 License
 
 [Add License Here]
+
+---
+
+<sub>Built for The Viral Fever (TVF). Code shared with permission; all rights reserved by TVF.</sub>
